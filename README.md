@@ -26,7 +26,7 @@ App Manager scans the system in parallel and shows all results in a single sorta
 One-line install (downloads `install.sh` and installs into `~/.local/bin/`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/emilianomsilva/app-manager/main/install.sh | bash
+curl -fsSL https://github.com/emilianomsilva/app-manager/raw/refs/heads/main/install.sh | bash
 ```
 
 Then open **App Manager** from the applications menu, or run:
