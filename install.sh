@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
-# Install App Manager into ~/.local/bin/app-manager and register its desktop entry.
+# Install App Manager into ~/.local/bin/app-manager.d and register its desktop entry.
+# Works from a cloned checkout or through: curl -fsSL <raw install.sh URL> | bash
 set -euo pipefail
 
-SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_TARBALL="https://github.com/emilianomsilva/app-manager/archive/refs/heads/main.tar.gz"
+
+SCRIPT_PATH="${BASH_SOURCE[0]-}"
+if [ -n "$SCRIPT_PATH" ] && [ -f "$SCRIPT_PATH" ]; then
+    SRC="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+else
+    # Running from stdin (curl | bash): there is no local checkout, so fetch the sources.
+    TMP_DIR="$(mktemp -d)"
+    trap 'rm -rf "$TMP_DIR"' EXIT
+    curl -fsSL "$REPO_TARBALL" | tar -xz -C "$TMP_DIR" --strip-components=1
+    SRC="$TMP_DIR"
+fi
+
 BIN="$HOME/.local/bin"
 APP_DIR="$BIN/app-manager.d"
 DESKTOP_DIR="$HOME/.local/share/applications"
@@ -13,7 +26,7 @@ if [ -d "$BIN/app-manager" ]; then
     rm -rf "$BIN/app-manager"
 fi
 
-mkdir -p "$APP_DIR" "$DESKTOP_DIR" "$ICON_DIR"
+mkdir -p "$BIN" "$APP_DIR" "$DESKTOP_DIR" "$ICON_DIR"
 
 # Copy the Python modules into the app directory.
 cp "$SRC"/*.py "$APP_DIR"/
