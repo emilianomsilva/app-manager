@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=App Manager
+Name[pt_BR]=Gerenciador de Apps
+Comment=List, open, and remove installed applications (APT, Snap, Flatpak, AppImage and manual binaries)
+Comment[pt_BR]=Listar, abrir e remover aplicativos instalados (APT, Snap, Flatpak, AppImage e binários manuais)
+Exec=@EXEC@
+Icon=@ICON@
+StartupWMClass=app-manager
+Terminal=false
+Categories=Utility;
