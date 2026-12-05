@@ -3,7 +3,7 @@
 import queue
 import threading
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QSettings
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -47,7 +47,14 @@ class MainWindow(QMainWindow):
         self.combo.addItem(tr("filter_all"), "all")
         for kind in collectors.KINDS:
             self.combo.addItem(tr(f"type_{kind}"), kind)
+        settings = QSettings("app-manager", "app-manager")
+        saved_kind = settings.value("filter/kind", "all")
+        saved_index = self.combo.findData(saved_kind)
+        self.combo.setCurrentIndex(saved_index if saved_index >= 0 else 0)
         self.combo.currentIndexChanged.connect(lambda _: self.apply_filter())
+        self.combo.currentIndexChanged.connect(
+            lambda _: settings.setValue("filter/kind", self.combo.currentData())
+        )
         top.addWidget(self.combo)
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("search_placeholder"))

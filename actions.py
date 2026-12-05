@@ -52,7 +52,7 @@ def remove_command(app) -> list[str] | None:
     if app.kind == "apt":
         return ["pkexec", "apt", "remove", "-y", app.name]
     if app.kind == "snap":
-        return ["snap", "remove", app.name]
+        return ["pkexec", "snap", "remove", app.name]
     if app.kind == "flatpak":
         return ["flatpak", "uninstall", "-y", app.source or app.name]
     return None
