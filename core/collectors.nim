@@ -225,8 +225,10 @@ proc getManualBinaries*(): seq[App] =
   let home = getHomeDir()
   let binDirs = [
     "/usr/local/bin",
+    home / "bin",
     home / ".local" / "bin",
     home / ".cargo" / "bin",
+    home / "go" / "bin",
   ]
   var candidates: seq[tuple[app: App, paths: HashSet[string]]]
   for directory in binDirs:
