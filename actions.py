@@ -3,46 +3,37 @@
 Keep this module free of window/layout logic: every function receives the
 selected App and a Qt parent used for dialogs and returns a boolean that
 tells the caller whether it should refresh the list.
+
+The actual operations run in the Nim backend; this module only owns the
+dialogs and the user feedback.
 """
 
-import os
-import re
 import shlex
-import shutil
-import subprocess
 
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
+import backend
 from i18n import tr
-
-AIL_UPDATE = "/opt/appimagelauncher.AppDir/usr/bin/update"
 
 
 def open_app(app, parent) -> bool:
     """Launch the selected application with its native command."""
-    if app.kind in ("appimage", "manual"):
-        if not app.path or not os.path.isfile(app.path):
-            QMessageBox.critical(parent, tr("err_title"), tr("not_found", path=app.path))
-            return False
-        cmd = [app.path]
-    elif app.kind == "snap":
-        cmd = ["snap", "run", app.name]
-    elif app.kind == "flatpak":
-        cmd = ["flatpak", "run", app.source or app.name]
-    elif app.kind == "apt":
-        exe = shutil.which(app.name)
-        if not exe:
-            QMessageBox.information(parent, tr("warn_title"), tr("open_unavailable", name=app.name))
-            return False
-        cmd = [exe]
-    else:
-        return False
-
     try:
-        subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
-    except (OSError, ValueError) as e:
-        QMessageBox.critical(parent, tr("err_title"), tr("open_failed", name=app.name, err=e))
+        backend.open_app(app)
+    except backend.BackendError as e:
+        if e.code == "not_found":
+            QMessageBox.critical(
+                parent, tr("err_title"), tr("not_found", path=e.data.get("path", app.path))
+            )
+        elif e.code == "open_unavailable":
+            QMessageBox.information(
+                parent, tr("warn_title"), tr("open_unavailable", name=e.data.get("name", app.name))
+            )
+        else:
+            QMessageBox.critical(
+                parent, tr("err_title"),
+                tr("open_failed", name=e.data.get("name", app.name), err=e),
+            )
         return False
     return True
 
@@ -76,25 +67,10 @@ def remove_app(app, parent) -> bool:
     )
     if reply != QMessageBox.Yes:
         return False
-
-    cmd = remove_command(app)
     try:
-        if app.kind == "appimage":
-            if app.path and os.path.isfile(app.path):
-                os.remove(app.path)
-            if app.desktop and os.path.exists(app.desktop):
-                os.remove(app.desktop)
-        elif cmd is not None:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
-            if res.returncode != 0:
-                raise RuntimeError(res.stderr.strip() or f"exit {res.returncode}")
-        else:
-            if app.path and os.path.isfile(app.path):
-                os.remove(app.path)
-            elif app.path and os.path.isdir(app.path):
-                shutil.rmtree(app.path)
-    except Exception as e:
-        QMessageBox.critical(parent, tr("err_title"), tr("remove_err", err=e))
+        backend.remove_app(app)
+    except backend.BackendError as e:
+        QMessageBox.critical(parent, tr("err_title"), tr("remove_err", err=e.data.get("err", e)))
         return False
     return True
 
@@ -108,25 +84,29 @@ def rename_appimage(app, parent) -> bool:
     )
     if not ok or not new_name.strip():
         return False
-    with open(app.desktop, "r", encoding="utf-8", errors="replace") as f:
-        content = f.read()
-    new_content = re.sub(
-        r"^Name=.*$", f"Name={new_name.strip()}", content, count=1, flags=re.MULTILINE
-    )
-    with open(app.desktop, "w", encoding="utf-8") as f:
-        f.write(new_content)
-    return True
+    try:
+        return backend.rename_appimage(app, new_name.strip())
+    except backend.BackendError as e:
+        QMessageBox.critical(parent, tr("err_title"), tr("rename_err", err=e.data.get("err", e)))
+        return False
 
 
 def update_appimage(app, parent) -> bool:
     """Start the AppImageLauncher update tool for an integrated AppImage."""
     if app.kind != "appimage":
         return False
-    if not app.path or not os.path.isfile(app.path):
-        QMessageBox.critical(parent, tr("err_title"), tr("not_found", path=app.path))
+    try:
+        backend.update_appimage(app)
+    except backend.BackendError as e:
+        if e.code == "not_found":
+            QMessageBox.critical(
+                parent, tr("err_title"), tr("not_found", path=e.data.get("path", app.path))
+            )
+        elif e.code == "update_unavailable":
+            QMessageBox.critical(parent, tr("err_title"), tr("update_unavailable"))
+        else:
+            QMessageBox.critical(
+                parent, tr("err_title"), tr("update_err", err=e.data.get("err", e))
+            )
         return False
-    if not os.path.exists(AIL_UPDATE):
-        QMessageBox.critical(parent, tr("err_title"), tr("update_unavailable"))
-        return False
-    subprocess.Popen([AIL_UPDATE, app.path])
     return True

@@ -26,10 +26,22 @@ if [ -d "$BIN/app-manager" ]; then
     rm -rf "$BIN/app-manager"
 fi
 
-mkdir -p "$BIN" "$APP_DIR" "$DESKTOP_DIR" "$ICON_DIR"
+mkdir -p "$BIN" "$DESKTOP_DIR" "$ICON_DIR"
+
+# Refresh the app directory so modules removed from the project don't linger.
+rm -rf "$APP_DIR"
+mkdir -p "$APP_DIR"
 
 # Copy the Python modules into the app directory.
 cp "$SRC"/*.py "$APP_DIR"/
+
+# Build and install the Nim backend core next to the Python modules.
+if ! command -v nim >/dev/null 2>&1; then
+    echo "error: Nim (>= 2.0) is required to build the backend core." >&2
+    exit 1
+fi
+nim c -d:release --threads:on --hints:off \
+    -o:"$APP_DIR/app-manager-core" "$SRC/core/app_manager_core.nim"
 
 # Thin launcher; dependencies are declared inline via PEP 723 and installed by uv.
 cat > "$BIN/app-manager" <<'EOF'

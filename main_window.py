@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-import collectors
+import backend
 from actions import open_app, remove_app, rename_appimage, update_appimage
 from i18n import tr
 
@@ -30,7 +30,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(tr("title"))
         self.resize(980, 560)
 
-        self.apps: list[collectors.App] = []
+        self.apps: list[backend.App] = []
         self._loading = False
         self._queue = queue.Queue()
         self._timer = QTimer(self)
@@ -45,7 +45,7 @@ class MainWindow(QMainWindow):
         top.addWidget(QLabel(tr("filter_label")))
         self.combo = QComboBox()
         self.combo.addItem(tr("filter_all"), "all")
-        for kind in collectors.KINDS:
+        for kind in backend.KINDS:
             self.combo.addItem(tr(f"type_{kind}"), kind)
         settings = QSettings("app-manager", "app-manager")
         saved_kind = settings.value("filter/kind", "all")
@@ -120,7 +120,7 @@ class MainWindow(QMainWindow):
 
     def _collect(self):
         try:
-            self._queue.put(collectors.collect_apps())
+            self._queue.put(backend.list_apps())
         except Exception:
             self._queue.put([])
 

@@ -13,8 +13,9 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
+import backend
 from i18n import tr
 from main_window import MainWindow
 
@@ -38,10 +39,17 @@ def main() -> int:
     QApplication.setDesktopFileName(APP_NAME)
     app.setWindowIcon(app_icon())
 
+    if backend.core_path() is None:
+        QMessageBox.critical(None, tr("err_title"), tr("backend_missing"))
+        return 1
+
     win = MainWindow()
     win.setWindowIcon(app_icon())
     win.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        backend.shutdown()
 
 
 if __name__ == "__main__":
