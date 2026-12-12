@@ -11,8 +11,6 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Nim-2.0%2B-FFE953?logo=nim&logoColor=black" alt="Nim">
   <img src="https://img.shields.io/badge/Platform-Linux-FCC624?logo=linux&logoColor=black" alt="Linux">
-  <img src="https://img.shields.io/badge/Runtime-Single%20binary-blue" alt="Single binary">
-  <img src="https://img.shields.io/badge/APT-Snap-Flatpak-AppImage-blue" alt="Package sources">
 </p>
 
 ## Overview
