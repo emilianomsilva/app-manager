@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title data-i18n="app.title">App Manager</title>
+  <style>
+    :root {
+      --bg-app: #0f141e;
+      --bg-surface: #161d2b;
+      --bg-elevated: #1e2738;
+      --border: #2a354b;
+      --text-main: #e6ecf5;
+      --text-muted: #8f9cb5;
+      --violet: #7c3aed;
+      --violet-hover: #6d28d9;
+      --teal: #0d9488;
+      --teal-hover: #0f766e;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --ss-selection-color: rgba(124, 58, 237, 0.42);
+      --ss-header-bg: #1e2738;
+      --ss-header-color: #e6ecf5;
+      --ss-row-even: #161d2b;
+      --ss-row-odd: #121926;
+      --ss-row-hover: #1d2536;
+      --ss-row-selected: #2b264d;
+      --ss-grid-line: #1e2636;
+      --ss-header-height: 32px;
+      --ss-row-height: 36px;
+      --ss-row-padding-x: 14px;
+      --ss-scrollbar-width: 12px;
+      --ss-scrollbar-thumb: rgba(143, 156, 181, 0.45);
+      --ss-scrollbar-track: #0f141e;
+      --ss-backdrop-color: rgba(5, 8, 14, 0.72);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Ubuntu", "Noto Sans", system-ui, sans-serif; }
+
+    html, body {
+      width: 100%; height: 100%;
+      min-width: 780px; min-height: 480px;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      overflow: hidden;
+    }
+
+    .app-shell {
+      display: grid;
+      grid-template-rows: 54px 48px 1fr 54px 30px;
+      width: 100%; height: 100%;
+    }
+
+    .header-bar {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      padding: 0 16px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+
+    .brand-row { display: flex; align-items: center; gap: 10px; }
+
+    .brand-badge {
+      width: 44px; height: 44px; flex: 0 0 44px;
+      padding: 0;
+      background-image: linear-gradient(135deg, #7c3aed, #0d9488);
+      border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 10px;
+    }
+    .brand-badge svg { display: block; }
+
+    .app-title {
+      font-size: 16px; font-weight: 700; line-height: 22px;
+      color: var(--text-main); min-width: 180px;
+    }
+
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+
+    .filter-bar {
+      background-color: var(--bg-app);
+      padding: 6px 16px;
+      display: flex; align-items: center; gap: 8px;
+    }
+
+    .filter-label { font-size: 13px; font-weight: 600; color: var(--text-muted); min-width: 52px; }
+
+    .filter-select {
+      height: 34px; min-width: 168px; flex: 0 0 168px;
+      padding: 0 12px;
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border); border-radius: 6px;
+      color: var(--text-main);
+      font-size: 13px; font-weight: 600; text-align: left; cursor: pointer;
+    }
+    .filter-select:hover { border-color: #445373; }
+
+    .btn {
+      height: 34px; min-width: 104px; padding: 0 16px;
+      border-radius: 6px; border: 1px solid var(--border);
+      background-color: var(--bg-elevated); color: var(--text-main);
+      font-size: 13px; font-weight: 600; text-align: center; cursor: pointer;
+    }
+    .btn:hover { background-color: #29354b; border-color: #46577a; }
+    .btn:active { background-color: #192130; }
+
+
+    .btn-primary { background-color: var(--teal); border-color: var(--teal); color: #ffffff; }
+    .btn-primary:hover { background-color: var(--teal-hover); border-color: var(--teal-hover); }
+
+    .btn-danger { background-color: #3b1c22; border-color: #7f1d1d; color: #fecaca; }
+    .btn-danger:hover { background-color: var(--danger); border-color: var(--danger); color: #ffffff; }
+
+    .search-input {
+      flex: 1; min-width: 180px; height: 34px; padding: 0 12px;
+      border-radius: 6px; border: 1px solid var(--border);
+      background-color: var(--bg-surface); color: var(--text-main);
+      font-size: 13px; text-align: left; cursor: text; outline: none;
+    }
+    .search-input::placeholder { color: var(--text-muted); }
+    .search-input:hover { border-color: #445373; }
+    .search-input:focus { border-color: var(--violet); background-color: #131926; }
+
+    .table-wrap { margin: 0 16px 6px 16px; display: block; overflow: hidden; }
+    .table-wrap table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    .table-wrap th { background: #1e2738; color: #e6ecf5; padding: 0 14px; text-align: left; }
+
+    .action-bar {
+      padding: 0 16px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .action-right { display: flex; gap: 8px; align-items: center; }
+
+    .status-bar {
+      background-color: var(--bg-surface);
+      border: 1px solid var(--border);
+      padding: 0 16px;
+      display: flex; align-items: center;
+    }
+    .status-label { font-size: 12px; line-height: 16px; color: var(--text-muted); min-width: 280px; }
+
+    .modal {
+      position: fixed; left: 250px; top: 170px; width: 480px; height: 248px;
+      background-color: #171e2c; border: 1px solid #3b82f6; border-radius: 12px; padding: 20px;
+      box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65);
+      transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 160ms ease;
+    }
+    .modal[data-overlay-state="closed"] { transform: scale(0.94); }
+    .modal-title { position: absolute; left: 20px; top: 16px; width: 440px; font-size: 16px; font-weight: 700; color: #f1f5f9; }
+    .modal-body { position: absolute; left: 20px; top: 48px; width: 440px; height: 118px; font-size: 13px; line-height: 19px; color: #cbd5e1; }
+    .modal-prompt { position: absolute; left: 20px; top: 52px; width: 440px; font-size: 13px; color: #cbd5e1; }
+    .modal-input { position: absolute; left: 20px; top: 82px; width: 440px; }
+    .modal-btn-yes { position: absolute; right: 140px; bottom: 20px; width: 110px; min-width: 110px; }
+    .modal-btn-no { position: absolute; right: 20px; bottom: 20px; width: 110px; min-width: 110px; }
+    .modal-btn-ok { position: absolute; right: 20px; bottom: 20px; width: 110px; min-width: 110px; }
+    .modal-btn-cancel { position: absolute; right: 140px; bottom: 20px; width: 110px; min-width: 110px; }
+  </style>
+</head>
+<body data-screen="app_manager">
+  <div class="app-shell">
+    <header class="header-bar" data-panel="topBar">
+      <div class="brand-row">
+        <span class="brand-badge" data-panel="brandBadge"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="44" height="44"><g fill="none" stroke="#FFFFFF" stroke-width="2"><rect x="22" y="22" width="30" height="30" rx="7"/><rect x="62" y="22" width="30" height="30" rx="7"/><rect x="22" y="62" width="30" height="30" rx="7"/><rect x="62" y="62" width="30" height="30" rx="7"/></g><circle cx="96" cy="96" r="18" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.4"/><path d="M96 85 V107 M85 96 H107" stroke="#5EEAD4" stroke-width="1.6" stroke-linecap="round" fill="none"/></svg></span>
+        <span class="app-title" data-panel="appTitle" data-i18n="app.title" data-overflow="ellipsis">App Manager</span>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn" data-id="btnRefresh" data-i18n="toolbar.refresh" data-overflow="ellipsis">Refresh</button>
+      </div>
+    </header>
+
+    <section class="filter-bar" data-panel="filterBar">
+      <span class="filter-label" data-panel="filterLabel" data-i18n="filter.label" data-overflow="ellipsis">Filter:</span>
+      <select id="selFilter" class="filter-select" data-select="selFilter">
+        <option selected>All</option>
+        <option>APT</option>
+        <option>SNAP</option>
+        <option>FLATPAK</option>
+        <option>APPIMAGE</option>
+        <option>MANUAL</option>
+      </select>
+      <input type="text" class="search-input" data-input="searchBox"
+             data-i18n-placeholder="search.placeholder" placeholder="Search applications..." />
+    </section>
+
+    <div class="table-wrap" data-table="appsTable">
+      <table>
+        <thead>
+          <tr>
+            <th style="width: 30%">Name</th>
+            <th style="width: 13%">Type</th>
+            <th style="width: 20%">Detail</th>
+            <th style="width: 37%">Source</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td>Loading</td><td>APT</td><td>-</td><td>apt</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <section class="action-bar" data-panel="actionBar">
+      <div></div>
+      <div class="action-right">
+        <button type="button" class="btn btn-primary" data-id="btnOpen" data-i18n="action.open" data-overflow="ellipsis">Open</button>
+        <button type="button" class="btn" data-id="btnRename" data-i18n="action.rename" data-overflow="ellipsis">Rename</button>
+        <button type="button" class="btn" data-id="btnUpdate" data-i18n="action.update" data-overflow="ellipsis">Update</button>
+        <button type="button" class="btn btn-danger" data-id="btnRemove" data-i18n="action.remove" data-overflow="ellipsis">Remove</button>
+      </div>
+    </section>
+
+    <footer class="status-bar" data-panel="statusBar">
+      <span class="status-label" data-panel="statusLabel" data-i18n="status.loading" data-overflow="ellipsis">Loading applications...</span>
+    </footer>
+  </div>
+
+  <div class="modal" data-panel="confirmModal" data-overlay="modal" data-overlay-open="false" data-trap-focus="true">
+    <span class="modal-title" data-panel="dialogTitle" data-i18n="confirm.title" data-overflow="ellipsis">Confirm removal</span>
+    <span class="modal-body" data-panel="dialogBody" data-overflow="clip">Are you sure?</span>
+    <button type="button" class="btn btn-danger modal-btn-yes" data-id="btnDialogYes" data-i18n="dialog.yes" data-overflow="ellipsis">Yes</button>
+    <button type="button" class="btn modal-btn-no" data-id="btnDialogNo" data-i18n="dialog.no" data-overflow="ellipsis">No</button>
+    <button type="button" class="btn btn-primary modal-btn-ok" data-id="btnDialogOk" data-i18n="dialog.ok" data-overflow="ellipsis">OK</button>
+  </div>
+
+  <div class="modal" data-panel="renameModal" data-overlay="modal" data-overlay-open="false" data-trap-focus="true">
+    <span class="modal-title" data-panel="renameTitle" data-i18n="rename.title" data-overflow="ellipsis">Rename Application</span>
+    <span class="modal-prompt" data-panel="renamePrompt" data-i18n="rename.prompt" data-overflow="ellipsis">New name:</span>
+    <input type="text" class="search-input modal-input" data-input="renameInput" value="" />
+    <button type="button" class="btn btn-primary modal-btn-ok" data-id="btnRenameOk" data-i18n="rename.ok" data-overflow="ellipsis">OK</button>
+    <button type="button" class="btn modal-btn-cancel" data-id="btnRenameCancel" data-i18n="rename.cancel" data-overflow="ellipsis">Cancel</button>
+  </div>
+</body>
+</html>

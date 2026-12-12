@@ -1,12 +1,6 @@
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-.pytest_cache/
-.mypy_cache/
 build/
-dist/
+nimcache/
+app-manager
 .idea/
 .vscode/
 *.log
-app-manager-core
