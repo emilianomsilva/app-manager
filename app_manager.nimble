@@ -2,7 +2,7 @@
 version       = "0.1.0"
 author        = "Emiliano M. Silva"
 description   = "App Manager: list and manage every installed application on Debian-based Linux (APT, Snap, Flatpak, AppImage and manual binaries) in one native binary"
-license       = "MIT"
+license       = "AGPL-3.0"
 
 # Dependencies
 requires "nim >= 2.0.0"

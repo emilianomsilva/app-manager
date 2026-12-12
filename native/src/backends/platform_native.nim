@@ -3,18 +3,12 @@
 
 import std/[os, strutils]
 import contracts/[events, i18n_types, nodes, os_types, style]
-import ./[platform_cocoa, platform_wayland, platform_win32, wayland_clipboard]
+import ./[platform_wayland, wayland_clipboard]
 
 when defined(linux) or defined(bsd):
-  import ./[platform_x11, platform_x11_multi, wayland_abi, x11_gl_abi]
-elif defined(windows):
-  import ./win32_abi
+  import ./[platform_x11, wayland_abi, x11_gl_abi]
 
-export DropFileEvent, describeCocoaBackend, describeWin32Backend, probeWaylandSupport
-when defined(linux) or defined(bsd):
-  export DetachedX11Window, openDetachedWindow, getDetachedSizes, makeCurrentDetached,
-         makeCurrentPrimary, swapDetachedBuffers, pumpDetachedEvents, pumpDetachedInput,
-         syncDetachedCursor, closeDetachedWindow
+export DropFileEvent, probeWaylandSupport
 
 type
   NativePlatform* = ref object

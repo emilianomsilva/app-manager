@@ -136,4 +136,5 @@ native engine in `native/`.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+AGPL-3.0 — see [LICENSE](LICENSE). The embedded engine copy in
+`native/` retains its upstream MIT license (`native/LICENSE`).

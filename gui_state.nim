@@ -72,10 +72,6 @@ proc detectLocaleFrom*(values: openArray[string]): string =
       return (if v.toLowerAscii().startsWith("pt"): "pt-BR" else: "en-US")
   "en-US"
 
-proc detectLocale*(): string =
-  detectLocaleFrom([getEnv("LC_ALL"), getEnv("LC_MESSAGES"),
-                    getEnv("LANGUAGE"), getEnv("LANG")])
-
 proc settingsPath*(): string =
   let base = getEnv("XDG_CONFIG_HOME")
   if base.len > 0:
@@ -282,7 +278,7 @@ proc initAppManager*(app: var AppManagerGui; irJson, enJson, ptJson: string;
   ## Fills `app` in place (no large-object return).
   app.screen = parseScreenIr(irJson)
   # The UI ships in English; the i18n store and the pt-BR catalog are
-  # retained in the tree (see detectLocale), just not offered in the UI.
+  # retained in the tree (see detectLocaleFrom), just not offered in the UI.
   app.i18n = initI18nStore(fallbackLocale = "en-US",
                            activeLocale = "en-US")
   app.i18n.registerCatalog(parseLocaleCatalog(enJson))
