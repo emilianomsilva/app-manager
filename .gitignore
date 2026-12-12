@@ -4,3 +4,4 @@ app-manager
 .idea/
 .vscode/
 *.log
+*.deps
