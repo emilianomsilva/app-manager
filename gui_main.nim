@@ -4,9 +4,10 @@
 ## threads, and executes the effects emitted by the state machine.
 ## The UI tree itself is 100% shapeshifter widgets (see gui_state.buildTree).
 
-import contracts/events
+import std/os
+import contracts/[events, os_types]
 import core/animator
-import backends/[font_stb, platform_native, render_gl]
+import backends/[font_stb, os_services, platform_native, render_gl]
 import collectors
 import actions
 import gui_state
@@ -33,6 +34,11 @@ type
     channel: ptr Channel[RemoveResult]
     app: App
 
+  UpdateWorkerArg = object
+    channel: ptr Channel[RemoveResult]
+    app: App
+    newPath: string
+
 proc loadWorker(arg: LoadArg) {.thread.} =
   var apps: seq[App]
   try:
@@ -52,6 +58,17 @@ proc removeWorker(arg: RemoveArg) {.thread.} =
                        fields: @[("err", e.msg)])
   arg.channel[].send(res)
 
+proc updateWorker(arg: UpdateWorkerArg) {.thread.} =
+  var res = RemoveResult(ok: true, code: "", fields: @[])
+  try:
+    replaceAppImageFile(arg.app, arg.newPath)
+  except ActionError as e:
+    res = RemoveResult(ok: false, code: e.code, fields: e.fields)
+  except CatchableError as e:
+    res = RemoveResult(ok: false, code: "update_failed",
+                       fields: @[("err", e.msg)])
+  arg.channel[].send(res)
+
 proc runGui*() =
   let font = initFontEngine(decodeWoff(EmbeddedFontRegular),
                             decodeWoff(EmbeddedFontBold))
@@ -66,6 +83,11 @@ proc runGui*() =
     minW = int32(MinWindowW), minH = int32(MinWindowH),
     hidden = false)
   defer: plat.destroy()
+  # Wayland CSD (canInteractiveMoveResize): the compositor draws no
+  # titlebar, so gui_state shows its own min/max/close on the appBar.
+  # X11 keeps the WM titlebar and the plain header.
+  app.showWindowControls = plat.capabilities().canInteractiveMoveResize
+  app.dirty = true
   let ren = initGlRenderer(nativeGlGetProcAddress, font)
   defer: ren.destroy()
   ren.registerImages(app.screen.images)
@@ -83,13 +105,22 @@ proc runGui*() =
   var removeThread: Thread[RemoveArg]
   var removePending = false
 
+  var updateChan: Channel[RemoveResult]
+  updateChan.open()
+  defer: updateChan.close()
+  var updateThread: Thread[UpdateWorkerArg]
+  var updatePending = false
+
   proc startLoad() =
     if loadPending:
       return
     loadPending = true
     createThread(loadThread, loadWorker, LoadArg(channel: addr loadChan))
 
-  proc drainEffects() =
+  proc drainEffects(): bool =
+    ## Executes the state machine's effects; returns true when the window
+    ## close button asked the main loop to quit.
+    result = false
     if app.effects.len == 0:
       return
     let pending = app.effects
@@ -119,18 +150,41 @@ proc runGui*() =
           app.showActionError(e.code, e.fields)
         except CatchableError as e:
           app.showActionError("rename_failed", @[("err", e.msg)])
-      of ekUpdate:
-        try:
-          updateAppImage(effect.app)
-          app.setStatusOverride(
-            app.tr("status.updateStarted", [("name", effect.app.name)]))
-        except ActionError as e:
-          app.showActionError(e.code, e.fields)
-        except CatchableError as e:
-          app.showActionError("update_failed", @[("err", e.msg)])
+      of ekMinimize:
+        plat.minimizeWindow()
+      of ekToggleMaximize:
+        plat.setWindowMaximized(app.windowMaximized)
+      of ekCloseWindow:
+        result = true
+      of ekPickUpdateFile:
+        # Blocking native picker (zenity/kdialog via shapeshifter); new
+        # downloads normally land in ~/Downloads.
+        let downloads = getHomeDir() / "Downloads"
+        let startDir = if dirExists(downloads): downloads
+                       else: parentDir(effect.app.path)
+        let picked = openFileDialog(FileDialogSpec(
+          kind: fdOpenFile, title: app.tr("update.pickTitle"),
+          defaultDir: startDir,
+          filters: @[FileFilterSpec(
+            label: app.tr("update.filterAppImages"),
+            patterns: @["*.AppImage", "*.appimage"])]))
+        if picked.accepted and picked.paths.len > 0:
+          app.onUpdateFilePicked(picked.paths[0])
+        elif picked.error.len > 0:
+          app.showActionError("update_picker_unavailable",
+                              @[("err", picked.error)])
+        else:
+          app.onUpdatePickCancelled()
+      of ekReplaceAppImage:
+        if not updatePending:
+          updatePending = true
+          createThread(updateThread, updateWorker,
+                       UpdateWorkerArg(channel: addr updateChan,
+                                       app: effect.app,
+                                       newPath: effect.newPath))
 
   app.beginLoad()
-  drainEffects()
+  discard drainEffects()
 
   var keyEv = TextInputEvent()
   var dt = 0.016'f32
@@ -176,6 +230,18 @@ proc runGui*() =
           app.showActionError(res.code, res.fields)
         app.rebuild()
         needsRedraw = true
+    if updatePending:
+      let (avail, res) = updateChan.tryRecv()
+      if avail:
+        joinThread(updateThread)
+        updatePending = false
+        app.onUpdateFinished()
+        if res.ok:
+          app.beginLoad()
+        else:
+          app.showActionError(res.code, res.fields)
+        app.rebuild()
+        needsRedraw = true
 
     if needsRedraw:
       if app.dirty:
@@ -187,7 +253,8 @@ proc runGui*() =
       needsRedraw = false
 
     let timeoutMs =
-      if loadPending or removePending or hasActiveAnimations(app.animator):
+      if loadPending or removePending or updatePending or
+          hasActiveAnimations(app.animator):
         16'i32
       elif app.input.focusedId.len > 0:
         100'i32
@@ -198,7 +265,8 @@ proc runGui*() =
 
     if app.stepFrame(keyEv, clip, dt) or hadInput:
       needsRedraw = true
-    drainEffects()
+    if drainEffects():
+      break
     if app.dirty:
       # Effects may have opened a dialog / changed status after the step.
       app.rebuild()
@@ -210,5 +278,8 @@ proc runGui*() =
     discard loadChan.recv()
     joinThread(loadThread)
   if removePending:
-    discard loadChan.recv()
+    discard removeChan.recv()
     joinThread(removeThread)
+  if updatePending:
+    discard updateChan.recv()
+    joinThread(updateThread)

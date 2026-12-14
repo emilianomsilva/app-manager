@@ -10,6 +10,7 @@ import core/interaction
 import core/widgets_forms
 import gui_state
 import collectors
+import actions
 
 const RootDir = parentDir(parentDir(currentSourcePath()))
 
@@ -345,5 +346,117 @@ desc.sort(proc (a, b: string): int = cmp(b.toLowerAscii(), a.toLowerAscii()))
 check(after == desc, "header click sorts descending (engine flips first)")
 check(gui.cachedRows[0][0] == gui.visibleApps[0].name,
       "cached rows follow the mirrored sort order")
+
+# --- AppImage update: pick -> confirm -> replace effect ------------------------------
+discard drainKinds(gui)
+var kdenliveRow = -1
+for i, a in gui.visibleApps:
+  if a.name == "Kdenlive":
+    kdenliveRow = i
+check(kdenliveRow >= 0, "Kdenlive present in visible apps")
+gui.clickRow(kdenliveRow)
+gui.clickNode("btnUpdate")
+check(gui.hasEffect(ekPickUpdateFile), "Update asks platform loop to pick a file")
+check(gui.dialogMode == dmNone, "no confirm dialog before a file is picked")
+discard drainKinds(gui)
+gui.onUpdatePickCancelled()
+check(gui.dialogMode == dmNone, "cancelling the picker leaves state untouched")
+gui.clickNode("btnUpdate")
+discard drainKinds(gui)
+gui.onUpdateFilePicked("/home/u/Downloads/Kdenlive-24.08.AppImage")
+gui.settle()
+check(gui.dialogMode == dmConfirmUpdate, "picked file opens replace confirm")
+check("Kdenlive-24.08.AppImage" in gui.nodeById("dialogBody").displayText,
+      "confirm body shows picked filename")
+check("Kdenlive.AppImage" in gui.nodeById("dialogBody").displayText,
+      "confirm body shows installed file")
+gui.clickNode("btnDialogNo")
+check(gui.dialogMode == dmNone, "No closes update confirm")
+check(not gui.hasEffect(ekReplaceAppImage), "No emits no replace effect")
+gui.clickNode("btnUpdate")
+discard drainKinds(gui)
+gui.onUpdateFilePicked("/home/u/Downloads/Kdenlive-24.08.AppImage")
+gui.settle()
+gui.clickNode("btnDialogYes")
+check(gui.hasEffect(ekReplaceAppImage), "Yes emits replace effect")
+check(gui.effects[0].newPath == "/home/u/Downloads/Kdenlive-24.08.AppImage",
+      "replace effect carries picked path")
+check(gui.effects[0].app.name == "Kdenlive", "replace effect targets selected AppImage")
+check(gui.updating, "updating flag set while replacement runs")
+gui.onUpdateFinished()
+check(not gui.updating, "updating flag cleared on finish")
+discard drainKinds(gui)
+
+# --- CSD window controls (Wayland appBar) ---------------------------------------------
+check(findNodeIndex(gui.screen.nodes, "btnWinMin") < 0,
+      "default (server-decorated) header has no CSD buttons")
+var gui4: AppManagerGui
+gui4.initAppManager(
+  readFile(RootDir / "locales" / "en-US.json"),
+  readFile(RootDir / "locales" / "pt-BR.json"),
+  measure,
+  persistedFilter = "all")
+gui4.showWindowControls = true
+gui4.loadSampleData()
+check(gui4.nodeById("topBar").dragRegion, "CSD appBar is a window drag region")
+check(gui4.nodeById("btnWinMin").kind == nkButton, "minimize is a button widget")
+check(gui4.nodeById("btnWinClose").rect.x > gui4.nodeById("btnWinMax").rect.x and
+      gui4.nodeById("btnWinMax").rect.x > gui4.nodeById("btnWinMin").rect.x,
+      "min/max/close laid out left to right at the right edge")
+check(gui4.nodeById("btnWinMin").rect.x > gui4.nodeById("btnRefresh").rect.x,
+      "window buttons sit after Refresh in the appBar")
+discard drainKinds(gui4)
+gui4.clickNode("btnWinMin")
+check(gui4.hasEffect(ekMinimize), "minimize button emits minimize effect")
+discard drainKinds(gui4)
+gui4.clickNode("btnWinMax")
+check(gui4.hasEffect(ekToggleMaximize), "maximize button emits toggle effect")
+check(gui4.windowMaximized, "maximize flips window state")
+discard drainKinds(gui4)
+gui4.clickNode("btnWinMax")
+check(gui4.hasEffect(ekToggleMaximize), "restore button emits toggle effect")
+check(not gui4.windowMaximized, "second click restores the window")
+discard drainKinds(gui4)
+gui4.clickNode("btnWinClose")
+check(gui4.hasEffect(ekCloseWindow), "close button emits close effect")
+discard drainKinds(gui4)
+
+# --- replaceAppImageFile on real temp files ----------------------------------------------
+proc fakeAppImage(payload: string): string =
+  "\x7fELF\x00\x00\x00\x00AI\x02" & payload
+
+let updDir = tmpRoot / "upd"
+createDir(updDir)
+let installed = updDir / "Foo.AppImage"
+let downloaded = updDir / "Foo-2.0.AppImage"
+writeFile(installed, fakeAppImage("v1"))
+setFilePermissions(installed, {fpUserRead, fpUserExec})
+writeFile(downloaded, fakeAppImage("v2-new"))
+let fooApp = App(kind: "appimage", name: "Foo", path: installed)
+check(isAppImageFile(downloaded), "AppImage magic detected")
+check(not isAppImageFile(installed & ".missing"), "missing file is not an AppImage")
+replaceAppImageFile(fooApp, downloaded)
+check(readFile(installed) == fakeAppImage("v2-new"),
+      "picked file replaces installed AppImage content")
+check(fpUserExec in getFilePermissions(installed),
+      "replaced AppImage keeps executable permission")
+check(not fileExists(updDir / ".Foo.AppImage.update-tmp"),
+      "no temp sibling left behind")
+let notApp = updDir / "notes.txt"
+writeFile(notApp, "hello")
+var errCode = ""
+try:
+  replaceAppImageFile(fooApp, notApp)
+except ActionError as e:
+  errCode = e.code
+check(errCode == "update_invalid_file", "non-AppImage pick rejected")
+check(readFile(installed) == fakeAppImage("v2-new"),
+      "rejected pick leaves installed file untouched")
+errCode = ""
+try:
+  replaceAppImageFile(fooApp, installed)
+except ActionError as e:
+  errCode = e.code
+check(errCode == "update_same_file", "picking the installed file itself rejected")
 
 echo "PASS: ", passed, " checks"

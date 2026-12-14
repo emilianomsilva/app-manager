@@ -41,7 +41,9 @@ binary.
 - **Remove:** `pkexec apt remove`, `snap remove`, `flatpak uninstall`, or direct
   deletion for AppImages and manual binaries, always behind a confirmation dialog.
 - **AppImage integration:** rename integrated AppImages by editing their
-  `.desktop` file and update them through AppImageLauncher.
+  `.desktop` file, and update one by picking a newer downloaded file in the
+  native file picker — the installed file is replaced in place (name and
+  menu entry kept), after a confirmation dialog.
 - **English UI via i18n catalogs:** all strings resolve through the locale
   catalogs in `locales/` (en-US active; pt-BR retained in the tree).
 - **Fast startup:** the collectors run in parallel; the dpkg ownership check is
@@ -166,6 +168,9 @@ No HTML, no baking step, no browser at any point.
   (`nimble install shapeshifter`); `install.sh` does this for you.
 - `apt-mark`, `dpkg-query`, `dpkg`, and optionally `snap`, `flatpak`, and
   AppImageLauncher. Missing tools are skipped automatically.
+- `zenity` or `kdialog` (optional) for the native file picker used when
+  updating an AppImage; without one, Update reports that no picker is
+  available.
 
 ## License
 

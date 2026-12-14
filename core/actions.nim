@@ -7,8 +7,6 @@
 import std/[os, osproc, sequtils, streams, strutils]
 import collectors
 
-const AIL_UPDATE* = "/opt/appimagelauncher.AppDir/usr/bin/update"
-
 type
   ActionError* = object of CatchableError
     code*: string                 ## machine-readable error code
@@ -136,12 +134,52 @@ proc renameAppImage*(app: App, newName: string): bool =
     raise newActionError("rename_failed", {"err": e.msg})
   true
 
-proc updateAppImage*(app: App) =
-  ## Start the AppImageLauncher update tool for an integrated AppImage.
+proc isAppImageFile*(path: string): bool =
+  ## True when `path` carries the AppImage magic: ELF header plus the
+  ## "AI" marker at offset 8 (type 1 and type 2 AppImages alike).
+  var f: File
+  if not open(f, path, fmRead):
+    return false
+  defer: close(f)
+  var header: array[11, char]
+  if readBuffer(f, addr header, sizeof(header)) != sizeof(header):
+    return false
+  header[0] == '\x7f' and header[1] == 'E' and header[2] == 'L' and
+    header[3] == 'F' and header[8] == 'A' and header[9] == 'I'
+
+proc replaceAppImageFile*(app: App, newPath: string) =
+  ## Replace the installed AppImage file with a newer downloaded one.
+  ## The copy lands on a temporary sibling first and is renamed over the
+  ## installed file, so a failed/interrupted copy keeps the old version.
+  ## The destination path (and therefore the .desktop Exec= entry, the
+  ## app name and the menu icon) stays untouched.
   if app.kind != "appimage":
-    return
+    raise newActionError("update_invalid_file", {"path": newPath})
   if app.path.len == 0 or not fileExists(app.path):
     raise newActionError("not_found", {"path": app.path})
-  if not fileExists(AIL_UPDATE):
-    raise newActionError("update_unavailable")
-  spawnDetached(@[AIL_UPDATE, app.path])
+  if newPath.len == 0 or not fileExists(newPath):
+    raise newActionError("update_invalid_file", {"path": newPath})
+  let src = resolvePath(newPath)
+  let dst = resolvePath(app.path)
+  if src == dst:
+    raise newActionError("update_same_file", {"path": newPath})
+  if not isAppImageFile(src):
+    raise newActionError("update_invalid_file", {"path": newPath})
+  let tmp = parentDir(dst) / ("." & extractFilename(dst) & ".update-tmp")
+  try:
+    if fileExists(tmp):
+      removeFile(tmp)
+    copyFile(src, tmp)
+    var perms = getFilePermissions(dst)
+    perms.incl(fpUserExec)
+    setFilePermissions(tmp, perms)
+    moveFile(tmp, dst)
+  except ActionError:
+    raise
+  except CatchableError as e:
+    try:
+      if fileExists(tmp):
+        removeFile(tmp)
+    except CatchableError:
+      discard
+    raise newActionError("update_failed", {"err": e.msg})

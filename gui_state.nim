@@ -16,10 +16,10 @@ import std/[math, os, strutils, tables, unicode]
 # rooted extra module inits for no benefit.
 import contracts/[draw_cmd, events, geometry, i18n_types, nodes, style,
                   widget_types]
-import core/[animator, draw_builder, frame_step, i18n, icon_vec_a,
-             interaction, overlay]
-import widgets/[catalog, catalog_icons, constraints, navigator, reconciler,
-                theme, widget_types]
+import core/[animator, draw_builder, frame_step, i18n, icon_fallback,
+             icon_vec_a, interaction, overlay]
+import widgets/[catalog, catalog_chrome, catalog_icons, constraints, navigator,
+                reconciler, theme, widget_types]
 import collectors
 import actions
 
@@ -27,6 +27,7 @@ type
   DialogMode* = enum
     dmNone
     dmConfirmRemove
+    dmConfirmUpdate
     dmRename
     dmMessage
 
@@ -35,12 +36,17 @@ type
     ekOpen
     ekRemove
     ekRename
-    ekUpdate
+    ekPickUpdateFile
+    ekReplaceAppImage
+    ekMinimize
+    ekToggleMaximize
+    ekCloseWindow
 
   GuiEffect* = object
     kind*: EffectKind
     app*: App
     newName*: string
+    newPath*: string
 
   AppManagerGui* = object
     screen*: ScreenIR
@@ -65,6 +71,11 @@ type
     loaded*: bool
     loading*: bool
     removing*: bool
+    updating*: bool
+    updateNewPath*: string ## picked replacement file awaiting confirmation
+    showWindowControls*: bool ## CSD min/max/close shown (Wayland only; on
+                              ## X11 the WM draws its own titlebar)
+    windowMaximized*: bool ## optimistic mirror for the maximize icon
     filterKind*: string
     searchQuery*: string
     renameText*: string
@@ -189,7 +200,7 @@ proc typeLabel(app: AppManagerGui; kind: string): string =
     result = kind.toUpperAscii()
 
 proc busy(app: AppManagerGui): bool =
-  app.loading or app.removing
+  app.loading or app.removing or app.updating
 
 proc appKey(app: App): string =
   app.kind & "\x00" & app.name & "\x00" & app.path
@@ -355,6 +366,23 @@ proc brandBadge(app: AppManagerGui): Widget =
              GradientStop(offset: 1.0'f32, color: colRgb(13, 148, 136))])
   result = badge
 
+proc maximizeIconSpec(maximized: bool): IconSpec =
+  ## Window maximize (single square) / restore (overlapping squares) icon,
+  ## modelled on the shapeshifter showcase helper.
+  let ops =
+    if not maximized:
+      @[iconPoly(@[5.0'f32, 5.0'f32, 19.0'f32, 5.0'f32, 19.0'f32, 19.0'f32,
+                  5.0'f32, 19.0'f32], closed = true, filled = false)]
+    else:
+      @[iconPoly(@[5.0'f32, 8.0'f32, 16.0'f32, 8.0'f32, 16.0'f32, 19.0'f32,
+                  5.0'f32, 19.0'f32], closed = true, filled = false),
+        iconPoly(@[8.0'f32, 8.0'f32, 8.0'f32, 5.0'f32, 19.0'f32, 5.0'f32,
+                  19.0'f32, 19.0'f32, 16.0'f32, 16.0'f32, 16.0'f32, 8.0'f32],
+                 closed = true, filled = false)]
+  IconSpec(kind: ikNone, source: iksVector, codepoint: 0'i32, fontRole: 0'i32,
+           paths: ops, viewBoxW: 24.0'f32, viewBoxH: 24.0'f32, imageId: "",
+           useCurrentColor: true, mirrorRtl: false)
+
 proc dimStyle(s: var VisualStyle; th: ThemeData) =
   ## Muted face for a disabled button (the engine draws disabled buttons
   ## with their normal styles, so the app dims them itself).
@@ -416,6 +444,11 @@ proc dialogWidget(app: AppManagerGui): Widget =
       btns[0].fixedW = 110.0'f32
       btns.add(button(id = "btnDialogNo", text = app.tr("dialog.no"),
                       fixedW = 110.0'f32, fixedH = 34.0'f32, theme = th))
+    elif app.dialogMode == dmConfirmUpdate:
+      btns.add(dangerButton("btnDialogYes", app.tr("update.replace"), false, th))
+      btns[0].fixedW = 110.0'f32
+      btns.add(button(id = "btnDialogNo", text = app.tr("dialog.no"),
+                      fixedW = 110.0'f32, fixedH = 34.0'f32, theme = th))
     else:
       btns.add(button(id = "btnDialogOk", text = app.tr("dialog.ok"),
                       variant = bvPrimary, fixedW = 110.0'f32,
@@ -440,16 +473,40 @@ proc buildTree*(app: AppManagerGui): Widget =
                           disabled = b, fixedW = 104.0'f32, fixedH = 34.0'f32,
                           theme = th)
   refreshBtn.dimDisabled(th)
-  let header = container(
-    id = "topBar", bg = th.bgSurface, border = th.border, borderWidth = 1.0'f32,
-    fixedH = 54.0'f32, padding = padXY(16.0'f32, 5.0'f32), theme = th,
-    child = row(id = "headerRow", gap = 10.0'f32, children = @[
-      app.brandBadge(),
-      text(id = "appTitle", text = app.tr("app.title"), fontSize = 16.0'f32,
-           fontWeight = 700'i32, color = th.textMain, fixedW = 180.0'f32,
-           theme = th),
-      spacer(),
-      refreshBtn]))
+  # Wayland CSD: the shapeshifter Wayland backend asks the compositor for
+  # MODE_CLIENT decorations, so the app must draw its own titlebar —
+  # min/max/close buttons plus the appBar drag region that moves the
+  # window. On X11 the window manager draws its own titlebar, and the
+  # plain container header (below) is kept untouched.
+  let header =
+    if app.showWindowControls:
+      let winActions: seq[Widget] = @[
+        refreshBtn,
+        fallbackIconButton(id = "btnWinMin", kind = ikRemove,
+                           semanticLabel = app.tr("window.minimize"),
+                           theme = th),
+        iconButton(id = "btnWinMax",
+                   spec = maximizeIconSpec(app.windowMaximized),
+                   semanticLabel = app.tr(
+                     if app.windowMaximized: "window.restore"
+                     else: "window.maximize"),
+                   theme = th),
+        buttonWithIcon(id = "btnWinClose", spec = fallbackIconSpec(ikClose),
+                       variant = bvDanger, theme = th)]
+      appBar(id = "topBar", title = app.tr("app.title"),
+             leading = app.brandBadge(), actions = winActions, theme = th)
+    else:
+      container(
+        id = "topBar", bg = th.bgSurface, border = th.border,
+        borderWidth = 1.0'f32, fixedH = 54.0'f32,
+        padding = padXY(16.0'f32, 5.0'f32), theme = th,
+        child = row(id = "headerRow", gap = 10.0'f32, children = @[
+          app.brandBadge(),
+          text(id = "appTitle", text = app.tr("app.title"), fontSize = 16.0'f32,
+               fontWeight = 700'i32, color = th.textMain, fixedW = 180.0'f32,
+               theme = th),
+          spacer(),
+          refreshBtn]))
 
   var filterLabels: seq[string] = @[]
   var filterIdx = 0'i32
@@ -627,6 +684,10 @@ proc initAppManager*(app: var AppManagerGui; enJson, ptJson: string;
   app.loaded = false
   app.loading = false
   app.removing = false
+  app.updating = false
+  app.updateNewPath = ""
+  app.showWindowControls = false
+  app.windowMaximized = false
   app.filterKind = (if persistedFilter.len > 0: persistedFilter
                     else: loadFilterKind())
   app.searchQuery = ""
@@ -696,6 +757,12 @@ proc onRemoveFinished*(app: var AppManagerGui) =
   app.statusOverride = ""
   app.dirty = true
 
+proc onUpdateFinished*(app: var AppManagerGui) =
+  app.updating = false
+  app.updateNewPath = ""
+  app.statusOverride = ""
+  app.dirty = true
+
 proc setStatusOverride*(app: var AppManagerGui; text: string) =
   app.statusOverride = text
   app.dirty = true
@@ -706,6 +773,7 @@ proc setStatusOverride*(app: var AppManagerGui; text: string) =
 
 proc closeDialog(app: var AppManagerGui) =
   app.dialogMode = dmNone
+  app.updateNewPath = ""
   app.dirty = true
 
 proc showMessageDialog(app: var AppManagerGui; title, body: string) =
@@ -734,8 +802,12 @@ proc showActionError*(app: var AppManagerGui; code: string;
   of "open_unavailable":
     titleKey = "warn.title"
     body = app.tr("err.openUnavailable", [("name", fieldOf(fields, "name"))])
-  of "update_unavailable":
-    body = app.tr("err.updateUnavailable")
+  of "update_invalid_file":
+    body = app.tr("err.updateInvalidFile", [("path", fieldOf(fields, "path"))])
+  of "update_same_file":
+    body = app.tr("err.updateSameFile", [("path", fieldOf(fields, "path"))])
+  of "update_picker_unavailable":
+    body = app.tr("err.updatePickerUnavailable", [("err", errText)])
   of "remove_failed":
     body = app.tr("err.removeFailed", [("err", errText)])
   of "rename_failed":
@@ -788,6 +860,17 @@ proc requestRename(app: var AppManagerGui) =
   app.dirty = true
 
 proc confirmDialogYes(app: var AppManagerGui) =
+  if app.dialogMode == dmConfirmUpdate:
+    let target = app.pendingApp
+    let newPath = app.updateNewPath
+    app.closeDialog()
+    if newPath.len > 0:
+      app.updating = true
+      app.statusOverride = app.tr("status.updating", [("name", target.name)])
+      app.effects.add(GuiEffect(kind: ekReplaceAppImage, app: target,
+                                newPath: newPath))
+      app.dirty = true
+    return
   if app.dialogMode != dmConfirmRemove:
     return
   let target = app.pendingApp
@@ -795,6 +878,32 @@ proc confirmDialogYes(app: var AppManagerGui) =
   app.removing = true
   app.statusOverride = app.tr("status.removing", [("name", target.name)])
   app.effects.add(GuiEffect(kind: ekRemove, app: target))
+  app.dirty = true
+
+proc requestUpdate(app: var AppManagerGui) =
+  ## The platform loop opens the native file picker (this module never
+  ## spawns processes); the picked path returns via onUpdateFilePicked.
+  let (found, sel) = app.selectedApp()
+  if not found or sel.kind != "appimage" or sel.path.len == 0:
+    return
+  app.pendingApp = sel
+  app.effects.add(GuiEffect(kind: ekPickUpdateFile, app: sel))
+
+proc onUpdatePickCancelled*(app: var AppManagerGui) =
+  app.updateNewPath = ""
+  app.dirty = true
+
+proc onUpdateFilePicked*(app: var AppManagerGui; newPath: string) =
+  ## Called by the platform loop with the file the user picked.
+  if newPath.len == 0:
+    app.onUpdatePickCancelled()
+    return
+  app.updateNewPath = newPath
+  app.dialogMode = dmConfirmUpdate
+  app.dialogTitle = app.tr("update.confirmTitle")
+  app.dialogBody = app.tr("update.confirmBody", [
+    ("oldName", app.pendingApp.name), ("oldPath", app.pendingApp.path),
+    ("newName", extractFilename(newPath)), ("newPath", newPath)])
   app.dirty = true
 
 proc submitRename(app: var AppManagerGui) =
@@ -869,9 +978,15 @@ proc handleClick(app: var AppManagerGui; targetId: string) =
   of "btnRename":
     app.requestRename()
   of "btnUpdate":
-    let (found, sel) = app.selectedApp()
-    if found and sel.kind == "appimage":
-      app.effects.add(GuiEffect(kind: ekUpdate, app: sel))
+    app.requestUpdate()
+  of "btnWinMin":
+    app.effects.add(GuiEffect(kind: ekMinimize))
+  of "btnWinMax":
+    app.windowMaximized = not app.windowMaximized
+    app.effects.add(GuiEffect(kind: ekToggleMaximize))
+    app.dirty = true
+  of "btnWinClose":
+    app.effects.add(GuiEffect(kind: ekCloseWindow))
   of "btnRemove":
     app.requestRemove()
   of "btnDialogYes":
@@ -915,7 +1030,7 @@ proc handleEvent(app: var AppManagerGui; ev: UiEvent) =
       app.submitRename()
   of evOverlayClose:
     if ev.targetId == ConfirmModalId and
-        app.dialogMode in {dmConfirmRemove, dmMessage}:
+        app.dialogMode in {dmConfirmRemove, dmConfirmUpdate, dmMessage}:
       app.dialogMode = dmNone
       app.dirty = true
     elif ev.targetId == RenameModalId and app.dialogMode == dmRename:
@@ -999,7 +1114,7 @@ proc stepFrame*(app: var AppManagerGui; keyEv: TextInputEvent;
       app.input.focusedId != "renameInput" and
       not stepped.navHandled and not stepped.consumedOverlay:
     case app.dialogMode
-    of dmConfirmRemove:
+    of dmConfirmRemove, dmConfirmUpdate:
       app.confirmDialogYes()
     of dmMessage:
       app.closeDialog()

@@ -22,7 +22,7 @@ const
 # Helpers
 # ---------------------------------------------------------------------------
 
-proc resolvePath(path: string): string =
+proc resolvePath*(path: string): string =
   ## Resolve symlinks like Python's Path.resolve(); never raises.
   var buffer = newString(4096)
   let resolved = realpath(path.cstring, buffer.cstring)
