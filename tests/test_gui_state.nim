@@ -1,5 +1,8 @@
 ## Headless tests for gui_state: filter/search, selection enable matrix,
 ## dialogs, effects, locale detection, settings persistence. No display.
+## The UI under test is the shapeshifter widget tree built by buildTree and
+## reconciled into nodes by the widget layer; interactions go through the
+## real core frame step (interaction/text/forms/table/overlays).
 
 import std/[algorithm, os, sequtils, strutils, unicode]
 import contracts/[events, i18n_types, nodes]
@@ -10,8 +13,10 @@ import collectors
 
 const RootDir = parentDir(parentDir(currentSourcePath()))
 
-proc measure(text: string; fontSize: float32; weight: int32): float32 =
-  float32(text.runeLen) * fontSize * 0.5'f32
+let measure: TextMeasurer =
+  proc (text: string; fontSize: float32; weight: int32;
+        mono: bool = false): float32 {.closure, gcsafe, raises: [].} =
+    float32(text.runeLen) * fontSize * 0.5'f32
 
 proc noClipboard(): ClipboardOps =
   ClipboardOps(
@@ -37,6 +42,7 @@ proc sampleApps(): seq[App] =
 proc loadSampleData(app: var AppManagerGui) =
   app.layoutMain(980.0'f32, 560.0'f32)
   app.onAppsLoaded(sampleApps())
+  app.rebuild()
 
 proc nodeById(app: AppManagerGui; id: string): InteractiveNode =
   let idx = findNodeIndex(app.screen.nodes, id)
@@ -44,7 +50,7 @@ proc nodeById(app: AppManagerGui; id: string): InteractiveNode =
   app.screen.nodes[idx]
 
 proc step(app: var AppManagerGui; dt = 0.016'f32) =
-  discard app.stepFrame(TextInputEvent(), noClipboard(), measure, dt)
+  discard app.stepFrame(TextInputEvent(), noClipboard(), dt)
 
 proc settle(app: var AppManagerGui; frames = 8) =
   ## Let overlay open animations progress past the visibility threshold.
@@ -107,9 +113,9 @@ check(parseFilterSetting("filter=bogus\n") == "all", "settings parse bogus kind"
 # --- load + initial state ------------------------------------------------------
 var gui: AppManagerGui
 gui.initAppManager(
-  readFile(RootDir / "ui" / "app_manager.ssir.json"),
   readFile(RootDir / "locales" / "en-US.json"),
   readFile(RootDir / "locales" / "pt-BR.json"),
+  measure,
   persistedFilter = "all")
 gui.loadSampleData()
 check(gui.visibleApps.len == 6, "all apps visible after load")
@@ -120,6 +126,19 @@ check(gui.nodeById("statusLabel").displayText == "6 applications",
 check(gui.nodeById("btnOpen").disabled, "open disabled with no selection")
 check(not gui.nodeById("btnRefresh").disabled, "refresh enabled after load")
 check(gui.nodeById("btnRename").disabled, "rename disabled with no selection")
+
+# --- widget tree shape (100% widgets, no baked nodes) ---------------------------
+check(gui.nodeById("appsTable").kind == nkTable, "appsTable is a table widget")
+check(gui.nodeById("selFilter").kind == nkSelect, "selFilter is a select widget")
+check(gui.nodeById("searchBox").kind == nkTextInput, "searchBox is a text input")
+check(gui.nodeById("btnOpen").kind == nkButton, "btnOpen is a button widget")
+check(gui.nodeById("appsTable").rect.w > 800.0'f32 and
+      gui.nodeById("appsTable").rect.x >= 16.0'f32,
+      "table fills the window width inside its padding")
+check(gui.nodeById("btnRemove").rect.y > gui.nodeById("appsTable").rect.y,
+      "action buttons are laid out below the table")
+check(gui.cachedRows.len == 6 and gui.cachedRows[0][0] == gui.visibleApps[0].name,
+      "cached table rows match visible apps")
 
 # --- selection + enable matrix ---------------------------------------------------
 # Sorted order: Ação Tools(apt), Code(snap), Firefox(apt), Kdenlive(appimage+desktop),
@@ -147,13 +166,21 @@ check(gui.hasEffect(ekOpen), "double-click emits open effect")
 # --- keyboard navigation ---------------------------------------------------------
 gui.effects.setLen(0)
 discard gui.stepFrame(TextInputEvent(keyAction: kaDown), noClipboard(),
-                      measure, 0.016'f32)
+                      0.016'f32)
 check(gui.nodeById("appsTable").tableState.selectedRow == 1'i32,
       "Down arrow moves selection")
 discard gui.stepFrame(TextInputEvent(keyAction: kaUp), noClipboard(),
-                      measure, 0.016'f32)
+                      0.016'f32)
 check(gui.nodeById("appsTable").tableState.selectedRow == 0'i32,
       "Up arrow moves selection")
+
+# --- rebuild discipline: scroll is in-place, typing rebuilds -----------------------
+let rcBeforeWheel = gui.rebuildCount
+gui.input.wheelDeltaY = 3.0'f32
+gui.step()
+gui.input.wheelDeltaY = 0.0'f32
+check(gui.rebuildCount == rcBeforeWheel,
+      "wheel scroll does not rebuild the widget tree")
 
 # --- filter dropdown: only kinds present on this machine ---------------------------
 check(gui.nodeById("selFilter").form.options ==
@@ -187,9 +214,9 @@ check(gui.visibleApps.len == 6, "dropdown All restores full list")
 # Persisted kind that does not exist on this machine falls back to All.
 var gui2: AppManagerGui
 gui2.initAppManager(
-  readFile(RootDir / "ui" / "app_manager.ssir.json"),
   readFile(RootDir / "locales" / "en-US.json"),
   readFile(RootDir / "locales" / "pt-BR.json"),
+  measure,
   persistedFilter = "flatpak")
 gui2.loadSampleData()
 check(gui2.filterKind == "all",
@@ -203,7 +230,7 @@ gui.screen.nodes[sIdx].text = ""
 gui.input.focusedId = "searchBox"
 for ch in ["f", "i", "r"]:
   discard gui.stepFrame(TextInputEvent(textInput: ch), noClipboard(),
-                        measure, 0.016'f32)
+                        0.016'f32)
 check(gui.visibleApps.len == 1 and gui.visibleApps[0].name == "Firefox",
       "typing 'fir' filters to Firefox")
 gui.input.focusedId = "searchBox"
@@ -212,16 +239,24 @@ gui.screen.nodes[sIdx].caretRuneIdx = 0'i32
 gui.screen.nodes[sIdx].selectionAnchor = 0'i32
 for ch in ["a", "ç", "ã", "o"]:
   discard gui.stepFrame(TextInputEvent(textInput: ch), noClipboard(),
-                        measure, 0.016'f32)
+                        0.016'f32)
 gui.input.focusedId = ""
 check(gui.visibleApps.len == 1 and gui.visibleApps[0].name == "Ação Tools",
       "lowercase accented search matches accented name")
 gui.input.focusedId = "searchBox"
 for _ in 0 ..< 4:
   discard gui.stepFrame(TextInputEvent(keyAction: kaBackspace), noClipboard(),
-                        measure, 0.016'f32)
+                        0.016'f32)
 gui.input.focusedId = ""
 check(gui.visibleApps.len == 6, "clearing search restores full list")
+
+let rcBeforeType = gui.rebuildCount
+gui.input.focusedId = "searchBox"
+discard gui.stepFrame(TextInputEvent(textInput: "x"), noClipboard(), 0.016'f32)
+check(gui.rebuildCount > rcBeforeType, "typing in search rebuilds the tree")
+discard gui.stepFrame(TextInputEvent(keyAction: kaBackspace), noClipboard(),
+                      0.016'f32)
+gui.input.focusedId = ""
 
 # --- remove dialog: cancel then confirm ---------------------------------------------
 discard drainKinds(gui)
@@ -236,6 +271,8 @@ check("pkexec" in gui.nodeById("dialogBody").displayText and
 gui.clickNode("btnDialogNo")
 check(gui.dialogMode == dmNone, "No closes confirm dialog")
 check(not gui.hasEffect(ekRemove), "No emits no remove effect")
+check(findNodeIndex(gui.screen.nodes, "confirmModal") < 0,
+      "dialog leaves the widget tree after close")
 
 gui.clickRow(2)
 gui.clickNode("btnRemove")
@@ -263,11 +300,14 @@ discard drainKinds(gui)
 
 # --- error dialog mapping ---------------------------------------------------------------
 gui.showActionError("not_found", @[("path", "/missing/app")])
+gui.rebuild()
 check(gui.dialogMode == dmMessage, "error opens message dialog")
 check("/missing/app" in gui.nodeById("dialogBody").displayText,
       "error body carries path")
-check(gui.nodeById("btnDialogOk").visible, "error dialog shows OK")
-check(not gui.nodeById("btnDialogYes").visible, "error dialog hides Yes")
+check(findNodeIndex(gui.screen.nodes, "btnDialogOk") >= 0,
+      "error dialog shows OK")
+check(findNodeIndex(gui.screen.nodes, "btnDialogYes") < 0,
+      "error dialog hides Yes")
 gui.settle()
 gui.clickNode("btnDialogOk")
 check(gui.dialogMode == dmNone, "OK closes error dialog")
@@ -279,9 +319,9 @@ check(findNodeIndex(gui.screen.nodes, "btnLangEn") < 0 and
 putEnv("LC_ALL", "pt_BR.UTF-8")
 var gui3: AppManagerGui
 gui3.initAppManager(
-  readFile(RootDir / "ui" / "app_manager.ssir.json"),
   readFile(RootDir / "locales" / "en-US.json"),
   readFile(RootDir / "locales" / "pt-BR.json"),
+  measure,
   persistedFilter = "all")
 gui3.loadSampleData()
 check(gui3.i18n.activeLocale == "en-US",
@@ -294,11 +334,16 @@ putEnv("LC_ALL", "en-US")
 let before = gui.visibleApps.mapIt(it.name)
 let tIdx2 = findNodeIndex(gui.screen.nodes, "appsTable")
 let tNode = gui.screen.nodes[tIdx2]
+check(gui.nodeById("appsTable").tableState.sortCol == 0'i32 and
+      not gui.nodeById("appsTable").tableState.sortDescending,
+      "load keeps the name-ascending sort indicator on the table")
 clickAt(gui, tNode.rect.x + 40.0'f32, tNode.rect.y + 16.0'f32)
 let after = gui.visibleApps.mapIt(it.name)
 check(after != before, "header click changes visible order")
 var desc = after
 desc.sort(proc (a, b: string): int = cmp(b.toLowerAscii(), a.toLowerAscii()))
 check(after == desc, "header click sorts descending (engine flips first)")
+check(gui.cachedRows[0][0] == gui.visibleApps[0].name,
+      "cached rows follow the mirrored sort order")
 
 echo "PASS: ", passed, " checks"

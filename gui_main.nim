@@ -1,7 +1,8 @@
 ## Native platform loop for App Manager.
-## Wires the headless state machine (gui_state) to the native windowing,
+## Wires the widget-based state machine (gui_state) to the native windowing,
 ## OpenGL renderer and font engine, runs system scans/removals on worker
 ## threads, and executes the effects emitted by the state machine.
+## The UI tree itself is 100% shapeshifter widgets (see gui_state.buildTree).
 
 import contracts/events
 import core/animator
@@ -9,13 +10,15 @@ import backends/[font_stb, platform_native, render_gl]
 import collectors
 import actions
 import gui_state
+import woff_font
 
 const
-  EmbeddedIr = staticRead("ui/app_manager.ssir.json")
   EmbeddedLocaleEn = staticRead("locales/en-US.json")
   EmbeddedLocalePt = staticRead("locales/pt-BR.json")
-  EmbeddedFontRegular = staticRead("native/assets/fonts/Ubuntu-Regular.ttf")
-  EmbeddedFontBold = staticRead("native/assets/fonts/Ubuntu-Bold.ttf")
+  # WOFF keeps the embedded faces at 328 KB instead of 672 KB of raw TTF;
+  # decodeWoff expands them to sfnt bytes once at startup.
+  EmbeddedFontRegular = staticRead("assets/fonts/Ubuntu-Regular.woff")
+  EmbeddedFontBold = staticRead("assets/fonts/Ubuntu-Bold.woff")
 
 type
   LoadArg = object
@@ -50,15 +53,17 @@ proc removeWorker(arg: RemoveArg) {.thread.} =
   arg.channel[].send(res)
 
 proc runGui*() =
-  let font = initFontEngine(EmbeddedFontRegular, EmbeddedFontBold)
+  let font = initFontEngine(decodeWoff(EmbeddedFontRegular),
+                            decodeWoff(EmbeddedFontBold))
   let measure = font.makeTextMeasurer()
+  let metrics = font.makeTextMetricsMeasurer()
   var app: AppManagerGui
-  app.initAppManager(EmbeddedIr, EmbeddedLocaleEn, EmbeddedLocalePt)
+  app.initAppManager(EmbeddedLocaleEn, EmbeddedLocalePt, measure, metrics)
 
   let plat = initNativePlatform(
     title = app.windowTitle(),
-    width = int32(app.screen.refW1), height = int32(app.screen.refH1),
-    minW = int32(app.screen.minWindowW), minH = int32(app.screen.minWindowH),
+    width = int32(InitialW), height = int32(InitialH),
+    minW = int32(MinWindowW), minH = int32(MinWindowH),
     hidden = false)
   defer: plat.destroy()
   let ren = initGlRenderer(nativeGlGetProcAddress, font)
@@ -130,8 +135,17 @@ proc runGui*() =
   var keyEv = TextInputEvent()
   var dt = 0.016'f32
   var hadInput = false
+  # Seed prev sizes from the platform so the first loop iteration does not
+  # redundantly rebuild the tree at the size initAppManager already used.
   var prevW = 0'i32
   var prevH = 0'i32
+  let firstSz = plat.getSizes()
+  if firstSz.logicalW > 0 and firstSz.logicalH > 0:
+    prevW = firstSz.logicalW
+    prevH = firstSz.logicalH
+    if float32(firstSz.logicalW) != InitialW or
+        float32(firstSz.logicalH) != InitialH:
+      app.layoutMain(float32(firstSz.logicalW), float32(firstSz.logicalH))
   var needsRedraw = true
 
   while true:
@@ -148,6 +162,7 @@ proc runGui*() =
         joinThread(loadThread)
         loadPending = false
         app.onAppsLoaded(apps)
+        app.rebuild()
         needsRedraw = true
     if removePending:
       let (avail, res) = removeChan.tryRecv()
@@ -159,12 +174,15 @@ proc runGui*() =
           app.beginLoad()
         else:
           app.showActionError(res.code, res.fields)
+        app.rebuild()
         needsRedraw = true
 
     if needsRedraw:
-      app.buildDrawPasses(measure)
+      if app.dirty:
+        app.rebuild()
+      app.buildDrawPasses()
       ren.renderFrame(sz.logicalW, sz.logicalH, sz.drawableW, sz.drawableH,
-                      app.screen.backgroundColor, app.cmds)
+                      app.theme.bgApp, app.cmds)
       plat.swapBuffers()
       needsRedraw = false
 
@@ -178,9 +196,13 @@ proc runGui*() =
     if not plat.pollEvents(timeoutMs, app.input, keyEv, dt, hadInput):
       break
 
-    if app.stepFrame(keyEv, clip, measure, dt) or hadInput:
+    if app.stepFrame(keyEv, clip, dt) or hadInput:
       needsRedraw = true
     drainEffects()
+    if app.dirty:
+      # Effects may have opened a dialog / changed status after the step.
+      app.rebuild()
+      needsRedraw = true
     plat.syncCursor(app.input.hoveredId, app.screen.nodes)
     plat.syncIme(app.input.focusedId, app.screen.nodes)
 
@@ -188,5 +210,5 @@ proc runGui*() =
     discard loadChan.recv()
     joinThread(loadThread)
   if removePending:
-    discard removeChan.recv()
+    discard loadChan.recv()
     joinThread(removeThread)

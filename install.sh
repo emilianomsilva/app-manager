@@ -22,12 +22,17 @@ ICON_DIR="$HOME/.local/share/icons"
 
 mkdir -p "$BIN" "$DESKTOP_DIR" "$ICON_DIR"
 
-# Build the single native binary (UI, collectors and actions in one file).
-# The interface layout is embedded in the binary at build time, so no other
-# runtime files are needed.
+# Build the single native binary (UI widgets, collectors and actions in one
+# file; the shapeshifter engine is compiled in, no runtime files are needed).
 if ! command -v nim >/dev/null 2>&1; then
-    echo "error: Nim (>= 2.0) is required to build App Manager." >&2
+    echo "error: Nim (>= 2.4) is required to build App Manager." >&2
     exit 1
+fi
+# The UI is built exclusively with shapeshifter widgets from the Nimble
+# package; make sure it is installed in the local Nimble directory.
+if ! nimble path shapeshifter >/dev/null 2>&1; then
+    echo "Installing shapeshifter (Nimble package)..."
+    nimble install shapeshifter
 fi
 nim c -d:release -o:"$BIN/app-manager" "$SRC/native_main.nim"
 

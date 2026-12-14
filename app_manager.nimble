@@ -5,12 +5,8 @@ description   = "App Manager: list and manage every installed application on Deb
 license       = "AGPL-3.0"
 
 # Dependencies
-requires "nim >= 2.0.0"
-
-task bake, "Regenerate the embedded UI layout from ui/app_manager.html (requires Chrome/Chromium)":
-  mkDir("build")
-  exec "nim c -d:release -o:build/bake_ui native/tools/extractor/extractor_main.nim"
-  exec "build/bake_ui ui/app_manager.html -o:ui/app_manager.ssir.json --w1=980 --h1=560 --w2=1200 --h2=800"
+requires "nim >= 2.4.0"
+requires "shapeshifter >= 0.5.0"
 
 task test, "Run the headless GUI state tests":
   mkDir("build")

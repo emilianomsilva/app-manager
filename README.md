@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Nim-2.0%2B-FFE953?logo=nim&logoColor=black" alt="Nim">
+  <img src="https://img.shields.io/badge/Nim-2.4%2B-FFE953?logo=nim&logoColor=black" alt="Nim">
   <img src="https://img.shields.io/badge/Platform-Linux-FCC624?logo=linux&logoColor=black" alt="Linux">
 </p>
 
@@ -23,7 +23,10 @@ them with the native command of each package manager.
 
 The whole application — interface, system scanning and management actions — is
 one native Nim binary. There is no Python, no web view and no browser at
-runtime: the window layout is baked into the binary at build time.
+runtime — and none at build time either: the entire UI is a declarative
+widget tree built with the [shapeshifter](https://github.com/emilianomsilva/shapeshifter)
+widget layer (`buildTree` in `gui_state.nim`), compiled straight into the
+binary.
 
 ## Features
 
@@ -75,25 +78,31 @@ The source tree is the default development directory:
 app-manager/
 ├── native_main.nim      # entry point: GUI, or --cli for the terminal list
 ├── gui_main.nim         # native window/platform loop, worker threads
-├── gui_state.nim        # headless UI state machine (filter, dialogs, effects)
+├── gui_state.nim        # headless state machine + buildTree() widget tree
+├── woff_font.nim        # WOFF -> sfnt decoder for the embedded fonts
 ├── core/                # system collectors and actions
 │   ├── collectors.nim   # App type and parallel system collectors
 │   └── actions.nim      # open, remove, rename, update
-├── ui/
-│   ├── app_manager.html       # window layout source (design)
-│   └── app_manager.ssir.json  # baked layout embedded in the binary
 ├── locales/             # en-US and pt-BR UI strings
-├── native/              # embedded native UI engine (windowing, rendering, text)
-├── assets/              # desktop entry and SVG icon
+├── assets/              # desktop entry, SVG icon, embedded Ubuntu fonts
+│   └── fonts/           # .ttf sources + .woff as embedded in the binary
 ├── tests/               # headless tests for the UI state machine
 ├── install.sh           # builds and installs the single binary
-├── app_manager.nimble   # build / test / bake tasks
+├── app_manager.nimble   # build / test tasks (depends on shapeshifter)
 ├── nim.cfg              # strict compiler settings
 ├── LICENSE
 └── .gitignore
 ```
 
-Build and run (Nim 2.0+):
+The UI engine (windowing, OpenGL rendering, fonts, widgets) comes from the
+**shapeshifter** Nimble package — it is not vendored in this repo. Install it
+once into your local Nimble directory:
+
+```bash
+nimble install shapeshifter   # or: cd <shapeshifter clone> && nimble install
+```
+
+Build and run (Nim 2.4+, with `shapeshifter` installed via Nimble):
 
 ```bash
 nimble release      # produces ./app-manager
@@ -110,29 +119,55 @@ nimble test
 After editing the source, run `./install.sh` again to refresh the installed
 binary.
 
+### Release footprint
+
+The release profile (`nim.cfg`) is tuned for a small, single-file binary:
+
+- LTO + `--gc-sections` + link-time `-s` drop dead code and symbol tables;
+  `-fno-unwind-tables`/`-fno-asynchronous-unwind-tables` drop `.eh_frame`
+  (Nim exceptions are `setjmp`-based, so nothing needs C++ unwind tables).
+- Imports are the narrow shapeshifter modules the screen actually uses
+  (`contracts/…`, `core/…`, `widgets/[catalog, reconciler, …]`) instead of
+  the umbrella barrel.
+- The Ubuntu faces are embedded as **WOFF** (`assets/fonts/*.woff`, 328 KB
+  instead of 672 KB of raw TTF) and expanded once at startup by
+  `woff_font.decodeWoff`; decompression uses the system zlib dynamically, so
+  the executable gains no link-time dependency.
+- The profile also defines `useMalloc`: ORC's own page pool keeps freed pages,
+  which left the process at ~104 MB RSS; routing allocations through glibc
+  malloc returns them after rebuilds (~87 MB idle).
+
+Measured on the same machine against the previous baked-layout build:
+
+| Metric | Before | Now |
+|---|---:|---:|
+| Binary size | 1.603.224 B | 1.466.528 B |
+| Idle RSS | 87.8 MB | 86.7 MB |
+| Idle CPU | ~0.1–1.8% | ~0.2% |
+| CLI startup | ~530 ms | ~530 ms |
+
+The `.woff` files are generated from the `.ttf` sources with fontTools
+(`f = TTFont(src); f.flavor = "woff"; f.save(dst)`).
+
 ### Changing the window layout
 
-The layout in `ui/app_manager.html` is baked into `ui/app_manager.ssir.json`
-and embedded in the binary. After editing the HTML, regenerate the baked
-layout (this step needs Chrome or Chromium installed; it is not needed to
-build or run the app):
-
-```bash
-nimble bake
-```
-
-The runtime needs no browser: the baked layout is plain data consumed by the
-native engine in `native/`.
+The whole window is a declarative shapeshifter widget tree: edit
+`buildTree` (and the dialog builders) in `gui_state.nim` — header, filter
+bar, table, action bar, status bar and the two modal dialogs are ordinary
+`container`/`row`/`column`/`button`/`select`/`textInput`/`table`/`dialog`
+widgets themed by `appTheme()`. State changes rebuild the tree; the widget
+reconciler preserves caret, scroll, sort and selection across rebuilds.
+No HTML, no baking step, no browser at any point.
 
 ## Requirements
 
 - A Debian-based Linux distribution (Debian, Ubuntu, and derivatives).
-- To build: Nim 2.0+.
-- Optional, only for rebaking the layout after HTML edits: Chrome/Chromium.
+- To build: Nim 2.4+ and the `shapeshifter` Nimble package installed
+  (`nimble install shapeshifter`); `install.sh` does this for you.
 - `apt-mark`, `dpkg-query`, `dpkg`, and optionally `snap`, `flatpak`, and
   AppImageLauncher. Missing tools are skipped automatically.
 
 ## License
 
-AGPL-3.0 — see [LICENSE](LICENSE). The embedded engine copy in
-`native/` retains its upstream MIT license (`native/LICENSE`).
+AGPL-3.0 — see [LICENSE](LICENSE). The shapeshifter engine/widgets are an
+external MIT-licensed Nimble dependency (see its own LICENSE).
